@@ -85,7 +85,7 @@ private fun LumiApp() {
                     val modelDir = File(context.filesDir, "models").apply { mkdirs() }
                     val modelFile = File(modelDir, "active-model.gguf")
                     val input = context.contentResolver.openInputStream(uri)
-                        ?: error("Не удалось открыть выбранный файл.")
+                        ?: throw IllegalStateException("Не удалось открыть выбранный файл.")
                     input.use { source ->
                         modelFile.outputStream().use { target -> source.copyTo(target) }
                     }
