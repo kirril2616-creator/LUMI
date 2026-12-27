@@ -1,48 +1,33 @@
 # LUMI
 
-**LUMI — Local AI Assistant for Android**
+**LUMI — standalone on-device AI assistant for Android.**
 
-An Android-first local AI assistant designed to run on-device, keep conversation data on the device, and connect to a local OpenAI-compatible inference server.
+LUMI is designed to run GGUF language models directly inside its own Android process using the native llama.cpp engine. It does not require PocketPal, a separate local server, cloud inference, API keys, or an account.
 
 ## Current milestone
 
-**0.1 — Android app foundation**
+**0.2 — Native inference integration**
 
-- Native Android app using Kotlin and Jetpack Compose.
-- Dark chat interface.
-- Configurable local inference server URL.
-- OpenAI-compatible `/v1/chat/completions` client.
-- No cloud account or remote AI provider is required by the app.
+- Native Android chat interface built with Kotlin and Jetpack Compose.
+- llama.cpp is included as a pinned Git submodule and compiled into the app for arm64-v8a.
+- Select a GGUF model through Android's document picker.
+- The selected model is copied into LUMI's private app storage.
+- Inference runs on-device through JNI; no HTTP inference server is used.
 
-## Architecture
+## Build
 
-- `app/` — Android application.
-- `core/` — inference API client and chat models.
-- `memory/` — planned local conversation memory.
-- `voice/` — planned speech input/output.
+The GitHub Actions workflow checks out the llama.cpp submodule and builds the Android APK with JDK 17, Android SDK 36, NDK 29 and CMake 3.31.6.
 
-## Development
+## Device requirements
 
-Open this repository in Android Studio (or another Android Gradle environment), allow Gradle sync, then run the `app` configuration on an Android device.
+- Android 13 (API 33) or newer.
+- ARM64 device for the current build.
+- Enough free storage and RAM for the selected GGUF model.
 
-Requirements:
-- Android Studio with JDK 17.
-- Android SDK 35.
-- Android Gradle Plugin 8.7.3 / Gradle 8.9.
-- Kotlin 2.0.21.
+## Privacy and network use
 
-## Local server
-
-The initial client expects an OpenAI-compatible endpoint:
-
-`http://127.0.0.1:11434/v1/chat/completions`
-
-The URL can be changed in the app. If the inference server runs on another device, use that device's LAN address instead and only enable LAN access on a trusted network.
-
-## Privacy
-
-The app is intended for local use. Keep the inference server bound to localhost when possible. Do not expose an unauthenticated inference API to the public internet.
+Model inference is local. The first build requires internet access to retrieve source dependencies, but the installed app does not contact a cloud AI service for responses. The model file is stored in the app's private storage.
 
 ## Status
 
-Early development. The project has not yet been built or tested on a physical device.
+Native engine integration is in progress. A successful CI build confirms compilation only; actual model loading and inference must still be verified on a physical device.
