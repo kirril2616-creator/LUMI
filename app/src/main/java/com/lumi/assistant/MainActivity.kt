@@ -3,6 +3,8 @@ package com.lumi.assistant
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,15 +25,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,9 +39,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import com.arm.aichat.AiChat
+import com.arm.aichat.InferenceEngine
 import com.lumi.assistant.core.ChatMessage
-import com.lumi.assistant.core.LocalAiClient
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
+import java.io.File
 
 private val Night = Color(0xFF08090B)
 private val Panel = Color(0xFF15171B)
@@ -57,14 +62,63 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun LumiApp() {
-    var serverUrl by remember { mutableStateOf("http://127.0.0.1:11434/v1") }
-    var showSettings by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val messages = remember { mutableStateListOf<ChatMessage>() }
+    val context = LocalContext.current
+    val engine = remember { AiChat.getInferenceEngine(context.applicationContext) }
     val scope = rememberCoroutineScope()
-    val client = remember { LocalAiClient() }
+    val messages = remember { mutableStateListOf<ChatMessage>() }
+    var draft by remember { mutableStateOf("") }
+    var modelName by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Выбери GGUF-модель, чтобы начать.") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var modelLoaded by remember { mutableStateOf(false) }
+
+    val modelPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                busy = true
+                error = null
+                status = "Копирую модель в память LUMI…"
+                try {
+                    val modelDir = File(context.filesDir, "models").apply { mkdirs() }
+                    val modelFile = File(modelDir, "active-model.gguf")
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: error("Не удалось открыть выбранный файл.")
+                    input.use { source ->
+                        modelFile.outputStream().use { target -> source.copyTo(target) }
+                    }
+
+                    status = "Запускаю встроенный движок…"
+                    val readyState = withTimeout(120_000) {
+                        engine.state.first {
+                            it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error
+                        }
+                    }
+                    if (readyState is InferenceEngine.State.Error) {
+                        throw readyState.exception
+                    }
+
+                    status = "Загружаю модель в LUMI…"
+                    engine.loadModel(modelFile.absolutePath)
+                    engine.setSystemPrompt(
+                        "Ты LUMI — локальный ИИ-помощник. Отвечай на русском языке, ясно, точно и доброжелательно."
+                    )
+                    modelName = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+                        ?.takeIf { it.isNotBlank() } ?: "Локальная GGUF-модель"
+                    modelLoaded = true
+                    status = "Модель загружена. Генерация работает на этом устройстве."
+                } catch (e: Exception) {
+                    error = e.message ?: "Не удалось загрузить модель."
+                    status = "Загрузка не завершена."
+                    modelLoaded = false
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
 
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize(), color = Night, contentColor = White) {
@@ -81,24 +135,56 @@ private fun LumiApp() {
                     }
                     Column(modifier = Modifier.padding(start = 11.dp)) {
                         Text("LUMI", fontSize = 20.sp)
-                        Text("LOCAL AI", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
+                        Text("ON-DEVICE AI", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = White)
+                    IconButton(
+                        enabled = !busy,
+                        onClick = { modelPicker.launch(arrayOf("*/*")) }
+                    ) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = "Выбрать модель", tint = White)
                     }
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(12.dp))
+
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .background(Panel, RoundedCornerShape(16.dp))
+                        .padding(12.dp)
+                ) {
+                    Text(modelName ?: "Модель не выбрана", color = White, fontSize = 13.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(status, color = Muted, fontSize = 11.sp)
+                    if (!modelLoaded) {
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            enabled = !busy,
+                            onClick = { modelPicker.launch(arrayOf("*/*")) }
+                        ) {
+                            Text("Выбрать GGUF-модель")
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
 
                 if (messages.isEmpty()) {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("✧", fontSize = 58.sp, color = White)
                             Spacer(Modifier.height(12.dp))
                             Text("Привет. Я LUMI.", fontSize = 25.sp)
                             Spacer(Modifier.height(6.dp))
-                            Text("Локальный ИИ. Твои данные остаются у тебя.", color = Muted, fontSize = 13.sp)
+                            Text(
+                                if (modelLoaded) "Модель работает прямо на телефоне."
+                                else "Выбери локальную GGUF-модель.",
+                                color = Muted,
+                                fontSize = 13.sp
+                            )
                         }
                     }
                 } else {
@@ -107,7 +193,7 @@ private fun LumiApp() {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(messages) { message -> MessageBubble(message) }
-                        if (busy) {
+                        if (busy && modelLoaded) {
                             item { Text("LUMI думает…", color = Muted, fontSize = 13.sp) }
                         }
                     }
@@ -118,17 +204,21 @@ private fun LumiApp() {
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(28.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .background(Panel, RoundedCornerShape(28.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     BasicTextField(
                         value = draft,
                         onValueChange = { draft = it },
                         modifier = Modifier.weight(1f).padding(vertical = 8.dp),
-                        enabled = !busy,
+                        enabled = modelLoaded && !busy,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = White),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { submitMessage(draft, messages, serverUrl, client, scope, { draft = it }, { busy = it }, { error = it }) }),
+                        keyboardActions = KeyboardActions(onSend = {
+                            sendMessage(draft, messages, engine, scope, { draft = it }, { busy = it }, { error = it })
+                        }),
                         decorationBox = { inner ->
                             Box {
                                 if (draft.isEmpty()) Text("Напиши сообщение…", color = Muted)
@@ -137,57 +227,29 @@ private fun LumiApp() {
                         }
                     )
                     IconButton(
-                        enabled = draft.isNotBlank() && !busy,
-                        onClick = { submitMessage(draft, messages, serverUrl, client, scope, { draft = it }, { busy = it }, { error = it }) }
+                        enabled = modelLoaded && draft.isNotBlank() && !busy,
+                        onClick = {
+                            sendMessage(draft, messages, engine, scope, { draft = it }, { busy = it }, { error = it })
+                        }
                     ) {
-                        Icon(Icons.Default.Send, contentDescription = "Send", tint = White)
+                        Icon(Icons.Default.Send, contentDescription = "Отправить", tint = White)
                     }
                 }
                 Text(
-                    "Локальный сервер • " + serverUrl.removeSuffix("/v1"),
+                    "Встроенный llama.cpp • без отдельного сервера",
                     color = Muted,
                     fontSize = 10.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 9.dp)
                 )
             }
         }
-
-        if (showSettings) {
-            AlertDialog(
-                onDismissRequest = { showSettings = false },
-                containerColor = Panel,
-                title = { Text("Настройки LUMI", color = White) },
-                text = {
-                    Column {
-                        Text("OpenAI-compatible API base URL", color = Muted, fontSize = 12.sp)
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = serverUrl,
-                            onValueChange = { serverUrl = it.trim() },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = White)
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "Для сервера на этом же телефоне используй 127.0.0.1. Адрес 0.0.0.0 предназначен для прослушивания, а не для подключения.",
-                            color = Muted,
-                            fontSize = 11.sp
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showSettings = false }) { Text("Готово", color = White) }
-                }
-            )
-        }
     }
 }
 
-private fun submitMessage(
+private fun sendMessage(
     draft: String,
     messages: MutableList<ChatMessage>,
-    serverUrl: String,
-    client: LocalAiClient,
+    engine: InferenceEngine,
     scope: kotlinx.coroutines.CoroutineScope,
     clearDraft: (String) -> Unit,
     setBusy: (Boolean) -> Unit,
@@ -197,14 +259,22 @@ private fun submitMessage(
     if (text.isEmpty()) return
     clearDraft("")
     messages.add(ChatMessage("user", text))
+    messages.add(ChatMessage("assistant", ""))
+    val assistantIndex = messages.lastIndex
     setBusy(true)
     setError(null)
     scope.launch {
         try {
-            val reply = client.send(serverUrl, messages.toList())
-            messages.add(ChatMessage("assistant", reply))
+            val reply = StringBuilder()
+            engine.sendUserPrompt(text, predictLength = 512).collect { token ->
+                reply.append(token)
+                messages[assistantIndex] = ChatMessage("assistant", reply.toString())
+            }
         } catch (e: Exception) {
-            setError(e.message ?: "Не удалось связаться с локальным сервером.")
+            setError(e.message ?: "Ошибка локальной генерации.")
+            if (messages[assistantIndex].content.isBlank()) {
+                messages[assistantIndex] = ChatMessage("assistant", "Не удалось получить ответ.")
+            }
         } finally {
             setBusy(false)
         }
