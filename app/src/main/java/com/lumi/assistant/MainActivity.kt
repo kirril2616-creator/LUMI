@@ -169,7 +169,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 if (!safeName.endsWith(".gguf", ignoreCase = true)) throw IllegalArgumentException("Выбери файл с расширением .gguf.")
                 val target = File(modelDir, safeName)
                 if (engine.state.value is InferenceEngine.State.ModelReady) engine.cleanUp()
-                withContext(Dispatchers.IO) { withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } } ?: throw IllegalStateException("Не удалось открыть выбранный файл.") }
+                withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } ?: throw IllegalStateException("Не удалось открыть выбранный файл.") }
                 status = "Запускаю встроенный движок…"
                 val ready = withTimeout(120_000) {
                     engine.state.first { it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error }
