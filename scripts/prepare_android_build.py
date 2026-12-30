@@ -164,6 +164,23 @@ replace_once(
 
 replace_once(
     native,
+    "    if (llama_process(g_context, LLAMA_PROCESS_TYPE_DECODE, g_batch.get()) != 0) {\n"
+    "        LOGe(\"%s: llama_decode() failed for generated token\", __func__);\n"
+    "        return nullptr;\n"
+    "    }",
+    "    if (llama_process(g_context, LLAMA_PROCESS_TYPE_DECODE, g_batch.get()) != 0) {\n"
+    "        LOGe(\"%s: llama_decode() failed for generated token\", __func__);\n"
+    "        jclass exceptionClass = env->FindClass(\"java/lang/RuntimeException\");\n"
+    "        if (exceptionClass != nullptr) {\n"
+    "            env->ThrowNew(exceptionClass, \"llama_decode failed during token generation\");\n"
+    "        }\n"
+    "        return nullptr;\n"
+    "    }",
+    "generation decode error propagation",
+)
+
+replace_once(
+    native,
     "    const int user_prompt_size = (int) user_tokens.size();\n"
     "    const int max_batch_size = DEFAULT_CONTEXT_SIZE - OVERFLOW_HEADROOM;\n"
     "    if (user_prompt_size > max_batch_size) {\n"
