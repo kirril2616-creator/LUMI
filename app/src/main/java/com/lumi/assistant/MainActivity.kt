@@ -240,6 +240,18 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                     },
                     removeMemory = { fact -> memoryFacts = memoryFacts.filterNot { it == fact }; saveMemory(prefs, memoryFacts) },
                     onBack = { showSettings = false },
+                    onApply = {
+                        if (modelLoaded && modelPath != null && !busy) scope.launch {
+                            try {
+                                busy = true
+                                engine.cleanUp()
+                                engine.loadModel(modelPath!!)
+                                engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts, messages.toList()))
+                                status = "Характер и память применены."
+                            } catch (e: Exception) { error = "Не удалось применить настройки: " + e.message }
+                            finally { busy = false }
+                        }
+                    },
                     onModel = { modelPicker.launch(arrayOf("*/*")) },
                     modelName = modelName,
                     onExport = { exportPicker.launch("LUMI-chat.txt") }
@@ -435,7 +447,7 @@ private fun SettingsScreen(
     name: String, setName: (String) -> Unit, style: String, setStyle: (String) -> Unit,
     rules: String, setRules: (String) -> Unit, memory: List<String>, memoryDraft: String,
     setMemoryDraft: (String) -> Unit, addMemory: () -> Unit, removeMemory: (String) -> Unit,
-    onBack: () -> Unit, onModel: () -> Unit, modelName: String?, onExport: () -> Unit
+    onBack: () -> Unit, onApply: () -> Unit, onModel: () -> Unit, modelName: String?, onExport: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().padding(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -449,6 +461,7 @@ private fun SettingsScreen(
                 SettingField("Имя ИИ", name, setName, singleLine = true)
                 SettingField("Характер", style, setStyle)
                 SettingField("Дополнительные инструкции", rules, setRules)
+                OutlinedButton(onClick = onApply) { Text("Применить характер и память") }
             }
             item {
                 SectionTitle("ДОЛГОВРЕМЕННАЯ ПАМЯТЬ")
