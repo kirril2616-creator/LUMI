@@ -26,7 +26,7 @@ LUMI runs GGUF language models locally inside its own Android process using the 
 
 ## Build
 
-GitHub Actions builds the debug APK with JDK 17, Android SDK 36, NDK 29 and CMake 3.31.6. A successful CI build confirms compilation; actual GGUF loading and inference still need testing on a physical device.
+GitHub Actions builds the ARM64 debug APK with JDK 17, Android SDK 36, NDK 29 and CMake 3.31.6. Before compilation, `scripts/prepare_android_build.py` applies the Android-specific llama.cpp fixes: disables unsupported NDK OpenMP, makes native cleanup safe after partial initialization, and corrects generation token accounting. A successful CI build confirms compilation; actual GGUF loading and inference still need testing on a physical device.
 
 ## Device requirements
 
