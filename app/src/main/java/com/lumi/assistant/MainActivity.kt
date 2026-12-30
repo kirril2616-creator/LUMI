@@ -95,6 +95,38 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
     var memoryFacts by remember { mutableStateOf(loadMemory(prefs)) }
     var memoryDraft by remember { mutableStateOf("") }
     val attachments = remember { mutableStateListOf<LumiAttachment>() }
+    LaunchedEffect(sharedUri) {
+        if (sharedUri != null) {
+            try {
+                val name = queryName(context, sharedUri) ?: "shared-file"
+                val mime = context.contentResolver.getType(sharedUri) ?: "application/octet-stream"
+                val dir = File(context.filesDir, "attachments").apply { mkdirs() }
+                val target = File(dir, UUID.randomUUID().toString() + "_" + name.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+                context.contentResolver.openInputStream(sharedUri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                val extracted = if (mime.startsWith("text/") || name.endsWith(".md", true) || name.endsWith(".csv", true) || name.endsWith(".json", true)) target.inputStream().bufferedReader().use { it.readText().take(24000) } else ""
+                attachments.add(LumiAttachment(name, target.absolutePath, mime, extracted))
+            } catch (_: Exception) { }
+        }
+    }
+    LaunchedEffect(Unit) {
+        val savedPath = modelPath
+        if (!savedPath.isNullOrBlank() && File(savedPath).exists()) {
+            try {
+                status = "Восстанавливаю локальную модель…"
+                val ready = withTimeout(120_000) {
+                    engine.state.first { it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error }
+                }
+                if (ready is InferenceEngine.State.Error) throw ready.exception
+                engine.loadModel(savedPath)
+                engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts))
+                modelLoaded = true
+                status = "Модель восстановлена. Работаю офлайн."
+            } catch (e: Exception) {
+                status = "Не удалось восстановить модель."
+                error = e.message ?: "Ошибка загрузки сохранённой модели."
+            }
+        }
+    }
     var attachedInfo by remember { mutableStateOf("") }
 
     fun persistCurrent() {
