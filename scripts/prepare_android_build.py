@@ -15,6 +15,12 @@ replace_once(
     'abiFilters += listOf("arm64-v8a")',
     "ARM64-only native build",
 )
+replace_once(
+    library_gradle,
+    'ndkVersion = "29.0.13113456"',
+    'ndkVersion = "29.0.14206865"',
+    "stable Android NDK revision",
+)
 cmake = root / "src/main/cpp/CMakeLists.txt"
 replace_once(cmake, "        set(GGML_OPENMP ON)", "        set(GGML_OPENMP OFF)", "Android NDK OpenMP setting")
 
