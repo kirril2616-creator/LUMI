@@ -229,7 +229,11 @@ private fun LumiApp(sharedText: String? = null, sharedUris: List<Uri> = emptyLis
                 val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
                 val dir = File(context.filesDir, "attachments").apply { mkdirs() }
                 val target = File(dir, "${UUID.randomUUID()}_${name.take(120).replace(Regex("[^A-Za-z0-9._-]"), "_")}")
-                withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } }
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    } ?: throw IllegalStateException("Не удалось открыть выбранное вложение.")
+                }
                 val extracted = withContext(Dispatchers.IO) {
                     if (mime.startsWith("text/") || name.endsWith(".md", true) || name.endsWith(".csv", true) || name.endsWith(".json", true)) {
                         readTextLimited(target, 24000)
