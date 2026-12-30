@@ -28,8 +28,10 @@ jobs:
         with:
           packages: platform-tools platforms;android-36 build-tools;36.0.0 cmake;3.31.6 ndk;29.0.13113456
 
-      - name: Apply LUMI Android llama.cpp fixes
-        run: python3 scripts/prepare_android_build.py
+      - name: Validate and apply LUMI Android llama.cpp fixes
+        run: |
+          python3 -m py_compile scripts/prepare_android_build.py
+          python3 scripts/prepare_android_build.py
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
