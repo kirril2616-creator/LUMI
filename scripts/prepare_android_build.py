@@ -145,6 +145,19 @@ replace_once(
 native = root / "src/main/cpp/ai_chat.cpp"
 replace_once(
     native,
+    "    g_chat_templates = common_chat_templates_init(g_model, \"\");\n"
+    "    g_sampler = new_sampler(DEFAULT_SAMPLER_TEMP);\n"
+    "    return 0;",
+    "    g_chat_templates = common_chat_templates_init(g_model, \"\");\n"
+    "    if (!g_chat_templates) return 1;\n"
+    "    g_sampler = new_sampler(DEFAULT_SAMPLER_TEMP);\n"
+    "    if (!g_sampler) return 2;\n"
+    "    return 0;",
+    "native prepare validation",
+)
+
+replace_once(
+    native,
     "    const int user_prompt_size = (int) user_tokens.size();\n"
     "    const int max_batch_size = DEFAULT_CONTEXT_SIZE - OVERFLOW_HEADROOM;\n"
     "    if (user_prompt_size > max_batch_size) {\n"
