@@ -168,7 +168,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 val safeName = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
                 if (!safeName.endsWith(".gguf", ignoreCase = true)) throw IllegalArgumentException("Выбери файл с расширением .gguf.")
                 val target = File(modelDir, safeName)
-                if (engine.state.value is InferenceEngine.State.ModelReady) engine.cleanUp()
+                if (engine.state.value is InferenceEngine.State.ModelReady || engine.state.value is InferenceEngine.State.Error) engine.cleanUp()
                 withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } ?: throw IllegalStateException("Не удалось открыть выбранный файл.") }
                 status = "Запускаю встроенный движок…"
                 val ready = withTimeout(120_000) {
@@ -198,7 +198,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
                 val dir = File(context.filesDir, "attachments").apply { mkdirs() }
                 val target = File(dir, "${UUID.randomUUID()}_${name.replace(Regex("[^A-Za-z0-9._-]"), "_")}")
-                context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } }
                 val extracted = if (mime.startsWith("text/") || name.endsWith(".md", true) || name.endsWith(".csv", true) || name.endsWith(".json", true)) {
                     target.inputStream().bufferedReader().use { it.readText().take(24000) }
                 } else ""
@@ -253,7 +253,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                             finally { busy = false }
                         }
                     },
-                    onModel = { modelPicker.launch(arrayOf("*/*")) },
+                    onModel = { if (!busy) modelPicker.launch(arrayOf("*/*")) },
                     modelName = modelName,
                     onExport = { exportPicker.launch("LUMI-chat.txt") }
                 )
@@ -279,14 +279,14 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 })
                 else -> Column(Modifier.fillMaxSize().padding(top = 8.dp, start = 16.dp, end = 16.dp, bottom = 10.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { showHistory = true }) { Icon(Icons.Default.Chat, "История чатов", tint = White) }
+                        IconButton(onClick = { showHistory = true }, enabled = !busy) { Icon(Icons.Default.Chat, "История чатов", tint = White) }
                         Column(Modifier.padding(start = 4.dp)) {
                             Text(personaName, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                             Text(if (modelLoaded) "${modelName ?: "GGUF"} · Локально" else "Локальный ИИ · модель не выбрана", color = Muted, fontSize = 11.sp)
                         }
                         Spacer(Modifier.weight(1f))
                         IconButton(onClick = { makeNewChat() }, enabled = !busy) { Icon(Icons.Default.Add, "Новый чат", tint = White) }
-                        IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Настройки", tint = White) }
+                        IconButton(onClick = { showSettings = true }, enabled = !busy) { Icon(Icons.Default.Settings, "Настройки", tint = White) }
                         IconButton(onClick = { exportPicker.launch("LUMI-chat.txt") }) { Icon(Icons.Default.Save, "Экспорт", tint = White) }
                     }
                     HorizontalDivider(color = Line)
@@ -397,7 +397,7 @@ private fun submitPrompt(
 
 private fun buildSystemPrompt(name: String, style: String, rules: String, memory: List<String>, history: List<ChatMessage> = emptyList()): String {
     val facts = if (memory.isEmpty()) "Пока нет сохранённых фактов." else memory.joinToString("\n") { "- " + it }
-    val transcript = history.takeLast(24).joinToString("\n") { (if (it.role == "user") "Пользователь" else name) + ": " + it.content }
+    val transcript = history.takeLast(24).joinToString("\n") { (if (it.role == "user") "Пользователь" else name) + ": " + it.content }.takeLast(12000)
     val historyBlock = if (transcript.isBlank()) "Это начало нового диалога." else "Контекст предыдущего диалога. Продолжай его естественно:\n" + transcript
     return "Тебя зовут " + name + ". Ты работаешь локально на устройстве пользователя.\nХарактер: " + style + "\nДополнительные правила: " + rules + "\nДолговременная память пользователя (используй только когда уместно):\n" + facts + "\n" + historyBlock + "\nОтвечай на языке пользователя. Не выдумывай, что видел вложения, если их содержимое тебе недоступно."
 }
