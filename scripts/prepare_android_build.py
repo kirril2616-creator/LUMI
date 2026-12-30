@@ -54,13 +54,13 @@ replace_once(
 )
 replace_once(
     engine,
-    "                processUserPrompt(userPrompt, predictLength).let { result ->\n"
+    "            processUserPrompt(message, predictLength).let { result ->\n"
     "                if (result != 0) {\n"
     "                    Log.e(TAG, \"Failed to process user prompt: $result\")\n"
     "                    return@flow\n"
     "                }\n"
     "            }",
-    "                processUserPrompt(userPrompt, predictLength).let { result ->\n"
+    "            processUserPrompt(message, predictLength).let { result ->\n"
     "                if (result != 0) {\n"
     "                    throw RuntimeException(\"Failed to process user prompt: $result\")\n"
     "                }\n"
