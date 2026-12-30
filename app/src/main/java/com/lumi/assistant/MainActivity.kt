@@ -65,7 +65,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val sharedText = if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") intent.getStringExtra(Intent.EXTRA_TEXT) else null
-        val sharedUri = if (intent?.action == Intent.ACTION_SEND) intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) else null
+        val sharedUri = when (intent?.action) {
+            Intent.ACTION_SEND -> intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.firstOrNull()
+            else -> null
+        } ?: intent?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
         setContent { LumiApp(sharedText, sharedUri) }
     }
 }
@@ -304,7 +308,26 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 }, onDelete = { chat ->
                     chats = chats.filterNot { it.id == chat.id }
                     saveChats(prefs, chats)
-                    if (chat.id == activeId) { messages.clear(); activeId = UUID.randomUUID().toString() }
+                    if (chat.id == activeId) {
+                        messages.clear()
+                        attachments.clear()
+                        activeId = UUID.randomUUID().toString()
+                        if (modelLoaded && modelPath != null) {
+                            busy = true
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { engine.cleanUp() }
+                                    engine.loadModel(modelPath!!)
+                                    engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts, emptyList()))
+                                } catch (e: Exception) {
+                                    modelLoaded = false
+                                    error = "Не удалось очистить контекст удалённого чата: ${e.message}"
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    }
                 })
                 else -> Column(Modifier.fillMaxSize().padding(top = 8.dp, start = 16.dp, end = 16.dp, bottom = 10.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
