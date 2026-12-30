@@ -54,6 +54,22 @@ replace_once(
 )
 replace_once(
     engine,
+    "                processUserPrompt(userPrompt, predictLength).let { result ->\n"
+    "                if (result != 0) {\n"
+    "                    Log.e(TAG, \"Failed to process user prompt: $result\")\n"
+    "                    return@flow\n"
+    "                }\n"
+    "            }",
+    "                processUserPrompt(userPrompt, predictLength).let { result ->\n"
+    "                if (result != 0) {\n"
+    "                    throw RuntimeException(\"Failed to process user prompt: $result\")\n"
+    "                }\n"
+    "            }",
+    "failed prompt state recovery",
+)
+
+replace_once(
+    engine,
     "                load(pathToModel).let {\n"
     "                    // TODO-han.yin: find a better way to pass other error codes\n"
     "                    if (it != 0) throw UnsupportedArchitectureException()\n"
@@ -127,6 +143,46 @@ replace_once(
 )
 
 native = root / "src/main/cpp/ai_chat.cpp"
+replace_once(
+    native,
+    "    const int user_prompt_size = (int) user_tokens.size();\n"
+    "    const int max_batch_size = DEFAULT_CONTEXT_SIZE - OVERFLOW_HEADROOM;\n"
+    "    if (user_prompt_size > max_batch_size) {\n"
+    "        const int skipped_tokens = user_prompt_size - max_batch_size;\n"
+    "        user_tokens.resize(max_batch_size);\n"
+    "        LOGw(\"%s: User prompt too long! Skipped %d tokens!\", __func__, skipped_tokens);\n"
+    "    }\n"
+    "\n"
+    "    // Decode user tokens in batches\n"
+    "    if (decode_tokens_in_batches(g_context, g_batch, user_tokens, current_position, true)) {\n"
+    "        LOGe(\"%s: llama_decode() failed!\", __func__);\n"
+    "        return 2;\n"
+    "    }\n"
+    "\n"
+    "    // Update position\n"
+    "    current_position += user_prompt_size;\n"
+    "    stop_generation_position = current_position + user_prompt_size + n_predict;",
+    "    int user_prompt_size = (int) user_tokens.size();\n"
+    "    const int max_batch_size = DEFAULT_CONTEXT_SIZE - OVERFLOW_HEADROOM;\n"
+    "    if (user_prompt_size > max_batch_size) {\n"
+    "        const int skipped_tokens = user_prompt_size - max_batch_size;\n"
+    "        user_tokens.resize(max_batch_size);\n"
+    "        user_prompt_size = max_batch_size;\n"
+    "        LOGw(\"%s: User prompt too long! Skipped %d tokens!\", __func__, skipped_tokens);\n"
+    "    }\n"
+    "\n"
+    "    // Decode user tokens in batches\n"
+    "    if (decode_tokens_in_batches(g_context, g_batch, user_tokens, current_position, true)) {\n"
+    "        LOGe(\"%s: llama_decode() failed!\", __func__);\n"
+    "        return 2;\n"
+    "    }\n"
+    "\n"
+    "    // Update position\n"
+    "    current_position += user_prompt_size;\n"
+    "    stop_generation_position = current_position + n_predict;",
+    "correct native prompt length accounting",
+)
+
 replace_once(
     native,
     "Java_com_arm_aichat_internal_InferenceEngineImpl_unload(JNIEnv * /*unused*/, jobject /*unused*/) {\n"
