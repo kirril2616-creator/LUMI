@@ -1,45 +1,44 @@
 package com.lumi.assistant
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
 import com.arm.aichat.AiChat
 import com.arm.aichat.InferenceEngine
 import com.lumi.assistant.core.ChatMessage
@@ -47,11 +46,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
 
-private val Night = Color(0xFF08090B)
-private val Panel = Color(0xFF15171B)
-private val Muted = Color(0xFF9298A3)
-private val White = Color(0xFFF4F5F7)
+private val Night = Color(0xFF000000)
+private val Panel = Color(0xFF171717)
+private val Muted = Color(0xFF8A8A8A)
+private val White = Color(0xFFF4F4F4)
+private val Line = Color(0xFF292929)
+
+private data class LumiChat(val id: String, val title: String, val messages: List<ChatMessage>, val updated: Long)
+private data class LumiAttachment(val name: String, val path: String, val mime: String, val extractedText: String = "")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,239 +69,433 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LumiApp() {
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("lumi_local", 0) }
     val engine = remember { AiChat.getInferenceEngine(context.applicationContext) }
     val scope = rememberCoroutineScope()
-    val messages = remember { mutableStateListOf<ChatMessage>() }
+
+    var chats by remember { mutableStateOf(loadChats(prefs)) }
+    var activeId by remember { mutableStateOf(chats.firstOrNull()?.id ?: UUID.randomUUID().toString()) }
+    val messages = remember { mutableStateListOf<ChatMessage>().apply {
+        addAll(chats.firstOrNull { it.id == activeId }?.messages ?: emptyList())
+    } }
     var draft by remember { mutableStateOf("") }
-    var modelName by remember { mutableStateOf<String?>(null) }
+    var modelName by remember { mutableStateOf(prefs.getString("model_name", null)) }
+    var modelPath by remember { mutableStateOf(prefs.getString("model_path", null)) }
+    var modelLoaded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Выбери GGUF-модель, чтобы начать.") }
     var error by remember { mutableStateOf<String?>(null) }
-    var modelLoaded by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var personaName by remember { mutableStateOf(prefs.getString("persona_name", "LUMI") ?: "LUMI") }
+    var personaStyle by remember { mutableStateOf(prefs.getString("persona_style", "Умный, спокойный, прямой и дружелюбный помощник. Не выдумывай факты.") ?: "") }
+    var personaRules by remember { mutableStateOf(prefs.getString("persona_rules", "") ?: "") }
+    var memoryFacts by remember { mutableStateOf(loadMemory(prefs)) }
+    var memoryDraft by remember { mutableStateOf("") }
+    val attachments = remember { mutableStateListOf<LumiAttachment>() }
+    var attachedInfo by remember { mutableStateOf("") }
 
-    val modelPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
+    fun persistCurrent() {
+        val title = messages.firstOrNull { it.role == "user" }?.content?.take(42) ?: "Новый чат"
+        val updated = chats.filterNot { it.id == activeId } + LumiChat(activeId, title, messages.toList(), System.currentTimeMillis())
+        chats = updated.sortedByDescending { it.updated }
+        saveChats(prefs, chats)
+    }
+
+    fun makeNewChat() {
+        persistCurrent()
+        activeId = UUID.randomUUID().toString()
+        messages.clear()
+        attachments.clear()
+        error = null
+        showHistory = false
+        showSettings = false
+        if (modelLoaded && modelPath != null) {
             scope.launch {
-                busy = true
-                error = null
-                status = "Копирую модель в память LUMI…"
                 try {
-                    val modelDir = File(context.filesDir, "models").apply { mkdirs() }
-                    val modelFile = File(modelDir, "active-model.gguf")
-                    val input = context.contentResolver.openInputStream(uri)
-                        ?: throw IllegalStateException("Не удалось открыть выбранный файл.")
-                    input.use { source ->
-                        modelFile.outputStream().use { target -> source.copyTo(target) }
-                    }
-
-                    status = "Запускаю встроенный движок…"
-                    val readyState = withTimeout(120_000) {
-                        engine.state.first {
-                            it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error
-                        }
-                    }
-                    if (readyState is InferenceEngine.State.Error) {
-                        throw readyState.exception
-                    }
-
-                    status = "Загружаю модель в LUMI…"
-                    engine.loadModel(modelFile.absolutePath)
-                    engine.setSystemPrompt(
-                        "Ты LUMI — локальный ИИ-помощник. Отвечай на русском языке, ясно, точно и доброжелательно."
-                    )
-                    modelName = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
-                        ?.takeIf { it.isNotBlank() } ?: "Локальная GGUF-модель"
-                    modelLoaded = true
-                    status = "Модель загружена. Генерация работает на этом устройстве."
-                } catch (e: Exception) {
-                    error = e.message ?: "Не удалось загрузить модель."
-                    status = "Загрузка не завершена."
-                    modelLoaded = false
-                } finally {
-                    busy = false
-                }
+                    engine.cleanUp()
+                    engine.loadModel(modelPath!!)
+                    engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts))
+                } catch (e: Exception) { error = "Не удалось начать новый контекст: ${e.message}" }
             }
         }
     }
 
-    MaterialTheme {
-        Surface(modifier = Modifier.fillMaxSize(), color = Night, contentColor = White) {
-            Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier.size(42.dp).background(Panel, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("✦", fontSize = 23.sp)
-                    }
-                    Column(modifier = Modifier.padding(start = 11.dp)) {
-                        Text("LUMI", fontSize = 20.sp)
-                        Text("ON-DEVICE AI", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    IconButton(
-                        enabled = !busy,
-                        onClick = { modelPicker.launch(arrayOf("*/*")) }
-                    ) {
-                        Icon(Icons.Default.FolderOpen, contentDescription = "Выбрать модель", tint = White)
-                    }
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            error = null
+            status = "Копирую GGUF-модель в память LUMI…"
+            try {
+                val modelDir = File(context.filesDir, "models").apply { mkdirs() }
+                val name = queryName(context, uri) ?: "model.gguf"
+                val safeName = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val target = File(modelDir, safeName)
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                } ?: error("Не удалось открыть выбранный файл.")
+                status = "Запускаю встроенный движок…"
+                val ready = withTimeout(120_000) {
+                    engine.state.first { it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error }
                 }
+                if (ready is InferenceEngine.State.Error) throw ready.exception
+                status = "Загружаю модель…"
+                engine.loadModel(target.absolutePath)
+                modelPath = target.absolutePath
+                modelName = safeName
+                prefs.edit().putString("model_path", target.absolutePath).putString("model_name", safeName).apply()
+                modelLoaded = true
+                engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts))
+                status = "Модель загружена локально. Интернет для ответов не нужен."
+            } catch (e: Exception) {
+                error = e.message ?: "Не удалось загрузить модель."
+                status = "Загрузка не завершена."
+                modelLoaded = false
+            } finally { busy = false }
+        }
+    }
 
-                Spacer(Modifier.height(12.dp))
+    val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val name = queryName(context, uri) ?: "Вложение"
+                val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                val dir = File(context.filesDir, "attachments").apply { mkdirs() }
+                val target = File(dir, "${UUID.randomUUID()}_${name.replace(Regex("[^A-Za-z0-9._-]"), "_")}")
+                context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                val extracted = if (mime.startsWith("text/") || name.endsWith(".md", true) || name.endsWith(".csv", true) || name.endsWith(".json", true)) {
+                    target.inputStream().bufferedReader().use { it.readText().take(24000) }
+                } else ""
+                attachments.add(LumiAttachment(name, target.absolutePath, mime, extracted))
+                attachedInfo = if (mime.startsWith("image/")) {
+                    "Фото прикреплено. Текущая версия сохраняет изображение, но визуальный анализ потребует отдельного vision-модуля."
+                } else if (extracted.isNotBlank()) "Текст файла прочитан и будет передан модели." else "Файл сохранён в LUMI. Формат пока доступен как вложение."
+            } catch (e: Exception) { error = "Не удалось прикрепить файл: ${e.message}" }
+        }
+    }
 
-                Column(
-                    modifier = Modifier.fillMaxWidth()
-                        .background(Panel, RoundedCornerShape(16.dp))
-                        .padding(12.dp)
-                ) {
-                    Text(modelName ?: "Модель не выбрана", color = White, fontSize = 13.sp)
-                    Spacer(Modifier.height(4.dp))
-                    Text(status, color = Muted, fontSize = 11.sp)
-                    if (!modelLoaded) {
-                        Spacer(Modifier.height(8.dp))
-                        Button(
-                            enabled = !busy,
-                            onClick = { modelPicker.launch(arrayOf("*/*")) }
-                        ) {
-                            Text("Выбрать GGUF-модель")
+    val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val text = messages.joinToString("\n\n") { "${if (it.role == "user") "Ты" else personaName}:\n${it.content}" }
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
+                status = "История чата экспортирована."
+            } catch (e: Exception) { error = "Экспорт не удался: ${e.message}" }
+        }
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme(
+        background = Night, surface = Panel, primary = White, onPrimary = Night,
+        onBackground = White, onSurface = White, secondary = Muted
+    )) {
+        Surface(Modifier.fillMaxSize(), color = Night, contentColor = White) {
+            when {
+                showSettings -> SettingsScreen(
+                    personaName, { personaName = it; prefs.edit().putString("persona_name", it).apply() },
+                    personaStyle, { personaStyle = it; prefs.edit().putString("persona_style", it).apply() },
+                    personaRules, { personaRules = it; prefs.edit().putString("persona_rules", it).apply() },
+                    memoryFacts, memoryDraft, { memoryDraft = it },
+                    addMemory = {
+                        val fact = memoryDraft.trim()
+                        if (fact.isNotEmpty()) {
+                            memoryFacts = memoryFacts + fact
+                            saveMemory(prefs, memoryFacts)
+                            memoryDraft = ""
                         }
+                    },
+                    removeMemory = { fact -> memoryFacts = memoryFacts.filterNot { it == fact }; saveMemory(prefs, memoryFacts) },
+                    onBack = { showSettings = false },
+                    onModel = { modelPicker.launch(arrayOf("*/*")) },
+                    modelName = modelName,
+                    onExport = { exportPicker.launch("LUMI-chat.txt") }
+                )
+                showHistory -> HistoryScreen(chats, activeId, onBack = { showHistory = false }, onNew = { makeNewChat() }, onSelect = { chat ->
+                    persistCurrent()
+                    activeId = chat.id
+                    messages.clear()
+                    messages.addAll(chat.messages)
+                    attachments.clear()
+                    showHistory = false
+                    error = null
+                    if (modelLoaded && modelPath != null) scope.launch {
+                        try {
+                            engine.cleanUp()
+                            engine.loadModel(modelPath!!)
+                            engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts))
+                        } catch (e: Exception) { error = "Не удалось восстановить контекст модели: ${e.message}" }
                     }
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                if (messages.isEmpty()) {
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("✧", fontSize = 58.sp, color = White)
-                            Spacer(Modifier.height(12.dp))
-                            Text("Привет. Я LUMI.", fontSize = 25.sp)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                if (modelLoaded) "Модель работает прямо на телефоне."
-                                else "Выбери локальную GGUF-модель.",
-                                color = Muted,
-                                fontSize = 13.sp
-                            )
+                }, onDelete = { chat ->
+                    chats = chats.filterNot { it.id == chat.id }
+                    saveChats(prefs, chats)
+                    if (chat.id == activeId) { messages.clear(); activeId = UUID.randomUUID().toString() }
+                })
+                else -> Column(Modifier.fillMaxSize().padding(top = 8.dp, start = 16.dp, end = 16.dp, bottom = 10.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { showHistory = true }) { Icon(Icons.Default.Chat, "История чатов", tint = White) }
+                        Column(Modifier.padding(start = 4.dp)) {
+                            Text(personaName, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (modelLoaded) "${modelName ?: "GGUF"} · Локально" else "Локальный ИИ · модель не выбрана", color = Muted, fontSize = 11.sp)
                         }
+                        Spacer(Modifier.weight(1f))
+                        IconButton(onClick = { makeNewChat() }, enabled = !busy) { Icon(Icons.Default.Add, "Новый чат", tint = White) }
+                        IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Настройки", tint = White) }
+                        IconButton(onClick = { exportPicker.launch("LUMI-chat.txt") }) { Icon(Icons.Default.Save, "Экспорт", tint = White) }
                     }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(messages) { message -> MessageBubble(message) }
-                        if (busy && modelLoaded) {
-                            item { Text("LUMI думает…", color = Muted, fontSize = 13.sp) }
-                        }
-                    }
-                }
-
-                error?.let {
-                    Text(it, color = Color(0xFFFF8585), fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .background(Panel, RoundedCornerShape(28.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    BasicTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        modifier = Modifier.weight(1f).padding(vertical = 8.dp),
-                        enabled = modelLoaded && !busy,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = White),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = {
-                            sendMessage(draft, messages, engine, scope, { draft = it }, { busy = it }, { error = it })
-                        }),
-                        decorationBox = { inner ->
-                            Box {
-                                if (draft.isEmpty()) Text("Напиши сообщение…", color = Muted)
-                                inner()
+                    HorizontalDivider(color = Line)
+                    if (messages.isEmpty()) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.size(70.dp).background(Panel, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
+                                    Text("L", fontSize = 34.sp, fontWeight = FontWeight.Light)
+                                }
+                                Spacer(Modifier.height(20.dp))
+                                Text("Твой интеллект. Твоё пространство.", fontSize = 21.sp)
+                                Spacer(Modifier.height(8.dp))
+                                Text(if (modelLoaded) "Модель готова к работе офлайн." else "Добавь GGUF-модель, чтобы начать.", color = Muted, fontSize = 13.sp)
+                                Spacer(Modifier.height(18.dp))
+                                OutlinedButton(onClick = { modelPicker.launch(arrayOf("*/*")) }) {
+                                    Icon(Icons.Default.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Добавить модель")
+                                }
                             }
                         }
-                    )
-                    IconButton(
-                        enabled = modelLoaded && draft.isNotBlank() && !busy,
-                        onClick = {
-                            sendMessage(draft, messages, engine, scope, { draft = it }, { busy = it }, { error = it })
+                    } else {
+                        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            items(messages) { MessageBubble(it, personaName) }
+                            if (busy) item { Text("$personaName думает…", color = Muted, fontSize = 13.sp) }
                         }
-                    ) {
-                        Icon(Icons.Default.Send, contentDescription = "Отправить", tint = White)
                     }
+                    if (attachments.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(attachments.joinToString(" · ") { it.name.take(18) }, color = Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { attachments.clear(); attachedInfo = "" }) { Text("Очистить") }
+                        }
+                    }
+                    if (attachedInfo.isNotBlank()) Text(attachedInfo, color = Muted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 5.dp))
+                    error?.let { Text(it, color = Color(0xFFFF8585), fontSize = 12.sp, modifier = Modifier.padding(bottom = 7.dp)) }
+                    Row(
+                        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(28.dp)).padding(horizontal = 8.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { attachmentPicker.launch(arrayOf("*/*")) }, enabled = !busy) {
+                            Icon(Icons.Default.AttachFile, "Прикрепить фото или файл", tint = Muted)
+                        }
+                        BasicTextField(
+                            value = draft, onValueChange = { draft = it },
+                            modifier = Modifier.weight(1f).padding(vertical = 12.dp, horizontal = 5.dp),
+                            enabled = modelLoaded && !busy,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = White, fontSize = 15.sp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = {
+                                submitPrompt(draft, attachments.toList(), messages, engine, scope, personaName, personaStyle, personaRules, memoryFacts,
+                                    { draft = it }, { busy = it }, { error = it }, { persistCurrent() })
+                            }),
+                            decorationBox = { inner -> Box { if (draft.isEmpty()) Text("Спросить ${personaName}", color = Muted); inner() } }
+                        )
+                        IconButton(
+                            enabled = modelLoaded && draft.isNotBlank() && !busy,
+                            onClick = {
+                                submitPrompt(draft, attachments.toList(), messages, engine, scope, personaName, personaStyle, personaRules, memoryFacts,
+                                    { draft = it }, { busy = it }, { error = it }, { persistCurrent() })
+                            }
+                        ) { Icon(Icons.Default.Send, "Отправить", tint = White) }
+                    }
+                    Text("Встроенный llama.cpp · данные остаются на устройстве", color = Muted, fontSize = 10.sp,
+                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp))
                 }
-                Text(
-                    "Встроенный llama.cpp • без отдельного сервера",
-                    color = Muted,
-                    fontSize = 10.sp,
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 9.dp)
-                )
             }
         }
     }
 }
 
-private fun sendMessage(
-    draft: String,
-    messages: MutableList<ChatMessage>,
-    engine: InferenceEngine,
-    scope: kotlinx.coroutines.CoroutineScope,
-    clearDraft: (String) -> Unit,
-    setBusy: (Boolean) -> Unit,
-    setError: (String?) -> Unit
+private fun submitPrompt(
+    draft: String, attachments: List<LumiAttachment>, messages: MutableList<ChatMessage>,
+    engine: InferenceEngine, scope: kotlinx.coroutines.CoroutineScope,
+    personaName: String, personaStyle: String, personaRules: String, memory: List<String>,
+    clearDraft: (String) -> Unit, setBusy: (Boolean) -> Unit, setError: (String?) -> Unit,
+    persist: () -> Unit
 ) {
-    val text = draft.trim()
-    if (text.isEmpty()) return
+    val raw = draft.trim()
+    if (raw.isEmpty()) return
     clearDraft("")
-    messages.add(ChatMessage("user", text))
+    val fileContext = attachments.mapNotNull { a ->
+        if (a.extractedText.isNotBlank()) "\n\n[Файл: ${a.name}]\n${a.extractedText}" else null
+    }.joinToString("")
+    val imageNote = attachments.filter { it.mime.startsWith("image/") }.joinToString { it.name }
+    val prompt = raw + fileContext + if (imageNote.isNotBlank()) "\n\n[Прикреплены изображения: $imageNote. Если у модели нет vision-возможностей, честно сообщи, что не можешь прочитать изображение.]" else ""
+    val rememberPrefix = Regex("^(запомни|сохрани в память)[: ,]+", RegexOption.IGNORE_CASE)
+    val cleanPrompt = rememberPrefix.replace(raw, "").trim()
+    messages.add(ChatMessage("user", raw))
     messages.add(ChatMessage("assistant", ""))
-    val assistantIndex = messages.lastIndex
-    setBusy(true)
-    setError(null)
+    val answerIndex = messages.lastIndex
+    setBusy(true); setError(null)
     scope.launch {
         try {
-            val reply = StringBuilder()
-            engine.sendUserPrompt(text, predictLength = 512).collect { token ->
-                reply.append(token)
-                messages[assistantIndex] = ChatMessage("assistant", reply.toString())
+            engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memory))
+            val output = StringBuilder()
+            engine.sendUserPrompt(prompt, predictLength = 640).collect { token ->
+                output.append(token)
+                messages[answerIndex] = ChatMessage("assistant", output.toString())
+                persist()
             }
         } catch (e: Exception) {
             setError(e.message ?: "Ошибка локальной генерации.")
-            if (messages[assistantIndex].content.isBlank()) {
-                messages[assistantIndex] = ChatMessage("assistant", "Не удалось получить ответ.")
+            if (messages[answerIndex].content.isBlank()) messages[answerIndex] = ChatMessage("assistant", "Не удалось получить ответ.")
+        } finally { setBusy(false); persist() }
+    }
+}
+
+private fun buildSystemPrompt(name: String, style: String, rules: String, memory: List<String>): String {
+    val facts = if (memory.isEmpty()) "Пока нет сохранённых фактов." else memory.joinToString("\n") { "- $it" }
+    return "Тебя зовут $name. Ты работаешь локально на устройстве пользователя.\nХарактер: $style\nДополнительные правила: $rules\nДолговременная память пользователя (используй только когда уместно):\n$facts\nОтвечай на языке пользователя. Не выдумывай, что видел вложения, если их содержимое тебе недоступно."
+}
+
+@Composable
+private fun MessageBubble(message: ChatMessage, assistantName: String) {
+    val user = message.role == "user"
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
+        Text(if (user) "ТЫ" else assistantName.uppercase(), color = Muted, fontSize = 10.sp, letterSpacing = 1.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(message.content, color = White, fontSize = 15.sp, lineHeight = 23.sp,
+            modifier = Modifier.fillMaxWidth(if (user) 0.88f else 1f)
+                .then(if (user) Modifier.background(Color(0xFF252525), RoundedCornerShape(18.dp)).padding(14.dp) else Modifier.padding(vertical = 5.dp)))
+    }
+}
+
+@Composable
+private fun HistoryScreen(
+    chats: List<LumiChat>, activeId: String, onBack: () -> Unit, onNew: () -> Unit,
+    onSelect: (LumiChat) -> Unit, onDelete: (LumiChat) -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Назад") }
+            Text("История чатов", fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onNew) { Icon(Icons.Default.Add, "Новый чат") }
+        }
+        HorizontalDivider(color = Line)
+        if (chats.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Здесь будут сохранённые диалоги.", color = Muted) }
+        else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
+            items(chats) { chat ->
+                Row(Modifier.fillMaxWidth().background(if (chat.id == activeId) Panel else Night, RoundedCornerShape(14.dp))
+                    .clickable { onSelect(chat) }.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(chat.title, color = White, maxLines = 1, fontSize = 14.sp)
+                        Text(chat.messages.lastOrNull()?.content?.take(65) ?: "Пустой чат", color = Muted, maxLines = 1, fontSize = 11.sp)
+                    }
+                    IconButton(onClick = { onDelete(chat) }) { Icon(Icons.Default.Delete, "Удалить чат", tint = Muted) }
+                }
             }
-        } finally {
-            setBusy(false)
         }
     }
 }
 
 @Composable
-private fun MessageBubble(message: ChatMessage) {
-    val isUser = message.role == "user"
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(0.88f)
-                .background(if (isUser) Color(0xFF252932) else Panel, RoundedCornerShape(18.dp))
-                .padding(14.dp)
-        ) {
-            Text(if (isUser) "ТЫ" else "LUMI", color = Muted, fontSize = 10.sp, letterSpacing = 1.sp)
-            Spacer(Modifier.height(5.dp))
-            Text(message.content, color = White, fontSize = 15.sp)
+private fun SettingsScreen(
+    name: String, setName: (String) -> Unit, style: String, setStyle: (String) -> Unit,
+    rules: String, setRules: (String) -> Unit, memory: List<String>, memoryDraft: String,
+    setMemoryDraft: (String) -> Unit, addMemory: () -> Unit, removeMemory: (String) -> Unit,
+    onBack: () -> Unit, onModel: () -> Unit, modelName: String?, onExport: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Назад") }
+            Text("Настройки LUMI", fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+        }
+        HorizontalDivider(color = Line)
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+            item {
+                SectionTitle("ХАРАКТЕР ИМЕНИ")
+                SettingField("Имя ИИ", name, setName, singleLine = true)
+                SettingField("Характер", style, setStyle)
+                SettingField("Дополнительные инструкции", rules, setRules)
+            }
+            item {
+                SectionTitle("ДОЛГОВРЕМЕННАЯ ПАМЯТЬ")
+                Text("Факты хранятся только в памяти приложения на этом телефоне. Добавляй и удаляй их вручную.", color = Muted, fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BasicTextField(value = memoryDraft, onValueChange = setMemoryDraft, modifier = Modifier.weight(1f)
+                        .background(Panel, RoundedCornerShape(12.dp)).padding(12.dp), textStyle = MaterialTheme.typography.bodyMedium.copy(color = White),
+                        decorationBox = { inner -> Box { if (memoryDraft.isEmpty()) Text("Например: я изучаю электронику", color = Muted); inner() } })
+                    IconButton(onClick = addMemory) { Icon(Icons.Default.Add, "Добавить факт") }
+                }
+                memory.forEach { fact ->
+                    Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(10.dp)).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(fact, Modifier.weight(1f).padding(vertical = 10.dp), fontSize = 13.sp)
+                        IconButton(onClick = { removeMemory(fact) }) { Icon(Icons.Default.Delete, "Удалить факт", tint = Muted) }
+                    }
+                }
+            }
+            item {
+                SectionTitle("МОДЕЛЬ И ДАННЫЕ")
+                Text(modelName ?: "Модель не выбрана", color = Muted, fontSize = 13.sp)
+                OutlinedButton(onClick = onModel) { Icon(Icons.Default.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Выбрать GGUF") }
+                OutlinedButton(onClick = onExport) { Icon(Icons.Default.Save, null); Spacer(Modifier.width(8.dp)); Text("Экспортировать текущий чат") }
+                Text("Импорт .gguf · история чатов · локальная память · вложения", color = Muted, fontSize = 11.sp)
+            }
+            item {
+                SectionTitle("ИНТЕГРАЦИИ ANDROID")
+                Text("LUMI принимает текст и файлы через системное меню «Поделиться». Это работает офлайн, если само приложение-источник передаёт данные локально. Управлять произвольными приложениями без их разрешений Android не позволяет.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            }
         }
     }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text, color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(top = 8.dp, bottom = 3.dp))
+}
+
+@Composable
+private fun SettingField(label: String, value: String, onChange: (String) -> Unit, singleLine: Boolean = false) {
+    Column {
+        Text(label, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 5.dp))
+        BasicTextField(value = value, onValueChange = onChange, singleLine = singleLine,
+            modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(12.dp),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = White))
+    }
+}
+
+private fun queryName(context: android.content.Context, uri: Uri): String? {
+    return context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }
+}
+
+private fun loadChats(prefs: android.content.SharedPreferences): List<LumiChat> {
+    return try {
+        val array = JSONArray(prefs.getString("chats", "[]"))
+        (0 until array.length()).map { i ->
+            val obj = array.getJSONObject(i)
+            val msgs = obj.optJSONArray("messages") ?: JSONArray()
+            val list = (0 until msgs.length()).map { j ->
+                val m = msgs.getJSONObject(j); ChatMessage(m.optString("role"), m.optString("content"))
+            }
+            LumiChat(obj.optString("id"), obj.optString("title", "Чат"), list, obj.optLong("updated"))
+        }.sortedByDescending { it.updated }
+    } catch (_: Exception) { emptyList() }
+}
+
+private fun saveChats(prefs: android.content.SharedPreferences, chats: List<LumiChat>) {
+    val array = JSONArray()
+    chats.take(100).forEach { chat ->
+        val obj = JSONObject().put("id", chat.id).put("title", chat.title).put("updated", chat.updated)
+        val msgs = JSONArray()
+        chat.messages.forEach { msgs.put(JSONObject().put("role", it.role).put("content", it.content)) }
+        obj.put("messages", msgs); array.put(obj)
+    }
+    prefs.edit().putString("chats", array.toString()).apply()
+}
+
+private fun loadMemory(prefs: android.content.SharedPreferences): List<String> {
+    return try {
+        val array = JSONArray(prefs.getString("memory", "[]"))
+        (0 until array.length()).map { array.getString(it) }
+    } catch (_: Exception) { emptyList() }
+}
+
+private fun saveMemory(prefs: android.content.SharedPreferences, facts: List<String>) {
+    val array = JSONArray()
+    facts.distinct().take(100).forEach { array.put(it) }
+    prefs.edit().putString("memory", array.toString()).apply()
 }
