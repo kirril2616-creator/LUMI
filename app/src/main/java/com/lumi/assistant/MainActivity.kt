@@ -105,7 +105,11 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 val dir = File(context.filesDir, "attachments").apply { mkdirs() }
                 val target = File(dir, UUID.randomUUID().toString() + "_" + name.replace(Regex("[^A-Za-z0-9._-]"), "_"))
                 withContext(Dispatchers.IO) { context.contentResolver.openInputStream(sharedUri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } }
-                val extracted = if (mime.startsWith("text/") || name.endsWith(".md", true) || name.endsWith(".csv", true) || name.endsWith(".json", true)) target.inputStream().bufferedReader().use { it.readText().take(24000) } else ""
+                val extracted = withContext(Dispatchers.IO) {
+                    if (mime.startsWith("text/") || name.endsWith(".md", true) || name.endsWith(".csv", true) || name.endsWith(".json", true)) {
+                        target.inputStream().bufferedReader().use { it.readText().take(24000) }
+                    } else ""
+                }
                 attachments.add(LumiAttachment(name, target.absolutePath, mime, extracted))
             } catch (_: Exception) { }
         }
@@ -113,6 +117,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
     LaunchedEffect(Unit) {
         val savedPath = modelPath
         if (!savedPath.isNullOrBlank() && File(savedPath).exists()) {
+            busy = true
             try {
                 status = "Восстанавливаю локальную модель…"
                 val ready = withTimeout(120_000) {
@@ -124,8 +129,11 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 modelLoaded = true
                 status = "Модель восстановлена. Работаю офлайн."
             } catch (e: Exception) {
+                modelLoaded = false
                 status = "Не удалось восстановить модель."
                 error = e.message ?: "Ошибка загрузки сохранённой модели."
+            } finally {
+                busy = false
             }
         }
     }
@@ -147,12 +155,18 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
         showHistory = false
         showSettings = false
         if (modelLoaded && modelPath != null) {
+            busy = true
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) { engine.cleanUp() }
                     engine.loadModel(modelPath!!)
-                    engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts, messages.toList()))
-                } catch (e: Exception) { error = "Не удалось начать новый контекст: ${e.message}" }
+                    engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts, emptyList()))
+                } catch (e: Exception) {
+                    modelLoaded = false
+                    error = "Не удалось начать новый контекст: ${e.message}"
+                } finally {
+                    busy = false
+                }
             }
         }
     }
@@ -169,7 +183,12 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 if (!safeName.endsWith(".gguf", ignoreCase = true)) throw IllegalArgumentException("Выбери файл с расширением .gguf.")
                 val target = File(modelDir, safeName)
                 if (engine.state.value is InferenceEngine.State.ModelReady || engine.state.value is InferenceEngine.State.Error) withContext(Dispatchers.IO) { engine.cleanUp() }
-                withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } ?: throw IllegalStateException("Не удалось открыть выбранный файл.") }
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    } ?: throw IllegalStateException("Не удалось открыть выбранный файл.")
+                }
+                if (!target.isFile || target.length() == 0L) throw IllegalArgumentException("Файл модели пустой или не был скопирован.")
                 status = "Запускаю встроенный движок…"
                 val ready = withTimeout(120_000) {
                     engine.state.first { it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error }
@@ -199,9 +218,11 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 val dir = File(context.filesDir, "attachments").apply { mkdirs() }
                 val target = File(dir, "${UUID.randomUUID()}_${name.replace(Regex("[^A-Za-z0-9._-]"), "_")}")
                 withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } }
-                val extracted = if (mime.startsWith("text/") || name.endsWith(".md", true) || name.endsWith(".csv", true) || name.endsWith(".json", true)) {
-                    target.inputStream().bufferedReader().use { it.readText().take(24000) }
-                } else ""
+                val extracted = withContext(Dispatchers.IO) {
+                    if (mime.startsWith("text/") || name.endsWith(".md", true) || name.endsWith(".csv", true) || name.endsWith(".json", true)) {
+                        target.inputStream().bufferedReader().use { it.readText().take(24000) }
+                    } else ""
+                }
                 attachments.add(LumiAttachment(name, target.absolutePath, mime, extracted))
                 attachedInfo = if (mime.startsWith("image/")) {
                     "Фото прикреплено. Текущая версия сохраняет изображение, но визуальный анализ потребует отдельного vision-модуля."
@@ -224,7 +245,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
         background = Night, surface = Panel, primary = White, onPrimary = Night,
         onBackground = White, onSurface = White, secondary = Muted
     )) {
-        Surface(Modifier.fillMaxSize(), color = Night, contentColor = White) {
+        Surface(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), color = Night, contentColor = White) {
             when {
                 showSettings -> SettingsScreen(
                     personaName, { personaName = it; prefs.edit().putString("persona_name", it).apply() },
@@ -265,12 +286,20 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                     attachments.clear()
                     showHistory = false
                     error = null
-                    if (modelLoaded && modelPath != null) scope.launch {
-                        try {
-                            withContext(Dispatchers.IO) { engine.cleanUp() }
-                            engine.loadModel(modelPath!!)
-                            engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts, messages.toList()))
-                        } catch (e: Exception) { error = "Не удалось восстановить контекст модели: ${e.message}" }
+                    if (modelLoaded && modelPath != null) {
+                        busy = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { engine.cleanUp() }
+                                engine.loadModel(modelPath!!)
+                                engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts, messages.toList()))
+                            } catch (e: Exception) {
+                                modelLoaded = false
+                                error = "Не удалось восстановить контекст модели: ${e.message}"
+                            } finally {
+                                busy = false
+                            }
+                        }
                     }
                 }, onDelete = { chat ->
                     chats = chats.filterNot { it.id == chat.id }
