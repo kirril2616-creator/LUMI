@@ -118,7 +118,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 }
                 if (ready is InferenceEngine.State.Error) throw ready.exception
                 engine.loadModel(savedPath)
-                engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts))
+                engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts, messages.toList()))
                 modelLoaded = true
                 status = "Модель восстановлена. Работаю офлайн."
             } catch (e: Exception) {
@@ -149,7 +149,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 try {
                     engine.cleanUp()
                     engine.loadModel(modelPath!!)
-                    engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts))
+                    engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts, messages.toList()))
                 } catch (e: Exception) { error = "Не удалось начать новый контекст: ${e.message}" }
             }
         }
@@ -180,7 +180,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 modelName = safeName
                 prefs.edit().putString("model_path", target.absolutePath).putString("model_name", safeName).apply()
                 modelLoaded = true
-                engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts))
+                engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts, messages.toList()))
                 status = "Модель загружена локально. Интернет для ответов не нужен."
             } catch (e: Exception) {
                 error = e.message ?: "Не удалось загрузить модель."
@@ -256,7 +256,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                         try {
                             engine.cleanUp()
                             engine.loadModel(modelPath!!)
-                            engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts))
+                            engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts, messages.toList()))
                         } catch (e: Exception) { error = "Не удалось восстановить контекст модели: ${e.message}" }
                     }
                 }, onDelete = { chat ->
@@ -360,13 +360,15 @@ private fun submitPrompt(
     val rememberPrefix = Regex("^(запомни|сохрани в память)[: ,]+", RegexOption.IGNORE_CASE)
     val cleanPrompt = rememberPrefix.replace(raw, "").trim().removePrefix("что").trim().trimStart(',').trim()
     if (rememberPrefix.containsMatchIn(raw) && cleanPrompt.isNotBlank()) rememberFact(cleanPrompt)
-    messages.add(ChatMessage("user", raw))
+    val storedAttachments = attachments.joinToString("\n") { a ->
+        if (a.extractedText.isNotBlank()) "[Файл: " + a.name + "]\n" + a.extractedText else "[Вложение: " + a.name + "]"
+    }
+    messages.add(ChatMessage("user", if (storedAttachments.isBlank()) raw else raw + "\n\n" + storedAttachments))
     messages.add(ChatMessage("assistant", ""))
     val answerIndex = messages.lastIndex
     setBusy(true); setError(null)
     scope.launch {
         try {
-            engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memory))
             val output = StringBuilder()
             engine.sendUserPrompt(prompt, predictLength = 640).collect { token ->
                 output.append(token)
@@ -380,9 +382,11 @@ private fun submitPrompt(
     }
 }
 
-private fun buildSystemPrompt(name: String, style: String, rules: String, memory: List<String>): String {
-    val facts = if (memory.isEmpty()) "Пока нет сохранённых фактов." else memory.joinToString("\n") { "- $it" }
-    return "Тебя зовут $name. Ты работаешь локально на устройстве пользователя.\nХарактер: $style\nДополнительные правила: $rules\nДолговременная память пользователя (используй только когда уместно):\n$facts\nОтвечай на языке пользователя. Не выдумывай, что видел вложения, если их содержимое тебе недоступно."
+private fun buildSystemPrompt(name: String, style: String, rules: String, memory: List<String>, history: List<ChatMessage> = emptyList()): String {
+    val facts = if (memory.isEmpty()) "Пока нет сохранённых фактов." else memory.joinToString("\n") { "- " + it }
+    val transcript = history.takeLast(24).joinToString("\n") { (if (it.role == "user") "Пользователь" else name) + ": " + it.content }
+    val historyBlock = if (transcript.isBlank()) "Это начало нового диалога." else "Контекст предыдущего диалога. Продолжай его естественно:\n" + transcript
+    return "Тебя зовут " + name + ". Ты работаешь локально на устройстве пользователя.\nХарактер: " + style + "\nДополнительные правила: " + rules + "\nДолговременная память пользователя (используй только когда уместно):\n" + facts + "\n" + historyBlock + "\nОтвечай на языке пользователя. Не выдумывай, что видел вложения, если их содержимое тебе недоступно."
 }
 
 @Composable
