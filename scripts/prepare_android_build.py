@@ -8,6 +8,13 @@ def replace_once(path: Path, old: str, new: str, label: str) -> None:
     path.write_text(source.replace(old, new, 1))
 
 root = Path("llama.cpp/examples/llama.android/lib")
+library_gradle = root / "build.gradle.kts"
+replace_once(
+    library_gradle,
+    'abiFilters += listOf("arm64-v8a", "x86_64")',
+    'abiFilters += listOf("arm64-v8a")',
+    "ARM64-only native build",
+)
 cmake = root / "src/main/cpp/CMakeLists.txt"
 replace_once(cmake, "        set(GGML_OPENMP ON)", "        set(GGML_OPENMP OFF)", "Android NDK OpenMP setting")
 
