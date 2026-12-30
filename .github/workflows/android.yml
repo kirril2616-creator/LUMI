@@ -28,6 +28,18 @@ jobs:
         with:
           packages: platform-tools platforms;android-36 build-tools;36.0.0 cmake;3.31.6 ndk;29.0.13113456
 
+      - name: Disable unsupported OpenMP for Android NDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("llama.cpp/examples/llama.android/lib/src/main/cpp/CMakeLists.txt")
+          source = path.read_text()
+          old = "set(GGML_OPENMP ON)"
+          if old not in source:
+              raise SystemExit("Expected llama.cpp Android OpenMP setting was not found")
+          path.write_text(source.replace(old, "set(GGML_OPENMP OFF)", 1))
+          PY
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
