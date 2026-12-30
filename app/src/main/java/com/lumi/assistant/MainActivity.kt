@@ -321,7 +321,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(onSend = {
                                 submitPrompt(draft, attachments.toList(), messages, engine, scope, personaName, personaStyle, personaRules, memoryFacts,
-                                    { draft = it }, { busy = it }, { error = it }, { persistCurrent() })
+                                    { draft = it }, { busy = it }, { error = it }, { persistCurrent() }, { fact -> memoryFacts = (memoryFacts + fact).distinct(); saveMemory(prefs, memoryFacts) })
                             }),
                             decorationBox = { inner -> Box { if (draft.isEmpty()) Text("Спросить ${personaName}", color = Muted); inner() } }
                         )
@@ -329,7 +329,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                             enabled = modelLoaded && draft.isNotBlank() && !busy,
                             onClick = {
                                 submitPrompt(draft, attachments.toList(), messages, engine, scope, personaName, personaStyle, personaRules, memoryFacts,
-                                    { draft = it }, { busy = it }, { error = it }, { persistCurrent() })
+                                    { draft = it }, { busy = it }, { error = it }, { persistCurrent() }, { fact -> memoryFacts = (memoryFacts + fact).distinct(); saveMemory(prefs, memoryFacts) })
                             }
                         ) { Icon(Icons.Default.Send, "Отправить", tint = White) }
                     }
@@ -346,7 +346,7 @@ private fun submitPrompt(
     engine: InferenceEngine, scope: kotlinx.coroutines.CoroutineScope,
     personaName: String, personaStyle: String, personaRules: String, memory: List<String>,
     clearDraft: (String) -> Unit, setBusy: (Boolean) -> Unit, setError: (String?) -> Unit,
-    persist: () -> Unit
+    persist: () -> Unit, rememberFact: (String) -> Unit
 ) {
     val raw = draft.trim()
     if (raw.isEmpty()) return
@@ -357,7 +357,8 @@ private fun submitPrompt(
     val imageNote = attachments.filter { it.mime.startsWith("image/") }.joinToString { it.name }
     val prompt = raw + fileContext + if (imageNote.isNotBlank()) "\n\n[Прикреплены изображения: $imageNote. Если у модели нет vision-возможностей, честно сообщи, что не можешь прочитать изображение.]" else ""
     val rememberPrefix = Regex("^(запомни|сохрани в память)[: ,]+", RegexOption.IGNORE_CASE)
-    val cleanPrompt = rememberPrefix.replace(raw, "").trim()
+    val cleanPrompt = rememberPrefix.replace(raw, "").trim().removePrefix("что").trim().trimStart(',').trim()
+    if (rememberPrefix.containsMatchIn(raw) && cleanPrompt.isNotBlank()) rememberFact(cleanPrompt)
     messages.add(ChatMessage("user", raw))
     messages.add(ChatMessage("assistant", ""))
     val answerIndex = messages.lastIndex
