@@ -193,7 +193,7 @@ private fun LumiApp(sharedText: String? = null, sharedUris: List<Uri> = emptyLis
                 val name = withContext(Dispatchers.IO) { queryName(context, uri) } ?: "model.gguf"
                 val safeName = name.substringAfterLast('/').take(120).replace(Regex("[^A-Za-z0-9._-]"), "_")
                 if (!safeName.endsWith(".gguf", ignoreCase = true)) throw IllegalArgumentException("Выбери файл с расширением .gguf.")
-                val target = File(modelDir, safeName)
+                val target = File(modelDir, "${UUID.randomUUID()}_${safeName}")
                 if (engine.state.value is InferenceEngine.State.ModelReady || engine.state.value is InferenceEngine.State.Error) withContext(Dispatchers.IO) { engine.cleanUp() }
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.use { input ->
@@ -326,6 +326,7 @@ private fun LumiApp(sharedText: String? = null, sharedUris: List<Uri> = emptyLis
                         messages.clear()
                         attachments.clear()
                         activeId = UUID.randomUUID().toString()
+                        showHistory = false
                         if (modelLoaded && modelPath != null) {
                             busy = true
                             scope.launch {
