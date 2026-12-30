@@ -62,12 +62,14 @@ private data class LumiAttachment(val name: String, val path: String, val mime: 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { LumiApp() }
+        val sharedText = if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") intent.getStringExtra(Intent.EXTRA_TEXT) else null
+        val sharedUri = if (intent?.action == Intent.ACTION_SEND) intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) else null
+        setContent { LumiApp(sharedText, sharedUri) }
     }
 }
 
 @Composable
-private fun LumiApp() {
+private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("lumi_local", 0) }
     val engine = remember { AiChat.getInferenceEngine(context.applicationContext) }
@@ -78,7 +80,7 @@ private fun LumiApp() {
     val messages = remember { mutableStateListOf<ChatMessage>().apply {
         addAll(chats.firstOrNull { it.id == activeId }?.messages ?: emptyList())
     } }
-    var draft by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf(sharedText ?: "") }
     var modelName by remember { mutableStateOf(prefs.getString("model_name", null)) }
     var modelPath by remember { mutableStateOf(prefs.getString("model_path", null)) }
     var modelLoaded by remember { mutableStateOf(false) }
