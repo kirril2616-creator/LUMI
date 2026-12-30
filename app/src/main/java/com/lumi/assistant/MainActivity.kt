@@ -149,7 +149,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
         if (modelLoaded && modelPath != null) {
             scope.launch {
                 try {
-                    engine.cleanUp()
+                    withContext(Dispatchers.IO) { engine.cleanUp() }
                     engine.loadModel(modelPath!!)
                     engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts, messages.toList()))
                 } catch (e: Exception) { error = "Не удалось начать новый контекст: ${e.message}" }
@@ -168,7 +168,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 val safeName = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
                 if (!safeName.endsWith(".gguf", ignoreCase = true)) throw IllegalArgumentException("Выбери файл с расширением .gguf.")
                 val target = File(modelDir, safeName)
-                if (engine.state.value is InferenceEngine.State.ModelReady || engine.state.value is InferenceEngine.State.Error) engine.cleanUp()
+                if (engine.state.value is InferenceEngine.State.ModelReady || engine.state.value is InferenceEngine.State.Error) withContext(Dispatchers.IO) { engine.cleanUp() }
                 withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } ?: throw IllegalStateException("Не удалось открыть выбранный файл.") }
                 status = "Запускаю встроенный движок…"
                 val ready = withTimeout(120_000) {
@@ -245,7 +245,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                         if (modelLoaded && modelPath != null && !busy) scope.launch {
                             try {
                                 busy = true
-                                engine.cleanUp()
+                                withContext(Dispatchers.IO) { engine.cleanUp() }
                                 engine.loadModel(modelPath!!)
                                 engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts, messages.toList()))
                                 status = "Характер и память применены."
@@ -267,7 +267,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                     error = null
                     if (modelLoaded && modelPath != null) scope.launch {
                         try {
-                            engine.cleanUp()
+                            withContext(Dispatchers.IO) { engine.cleanUp() }
                             engine.loadModel(modelPath!!)
                             engine.setSystemPrompt(buildSystemPrompt(personaName, personaStyle, personaRules, memoryFacts, messages.toList()))
                         } catch (e: Exception) { error = "Не удалось восстановить контекст модели: ${e.message}" }
