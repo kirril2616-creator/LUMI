@@ -246,8 +246,14 @@ private fun LumiApp(sharedText: String? = null, sharedUris: List<Uri> = emptyLis
     val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) scope.launch {
             try {
-                val text = messages.joinToString("\n\n") { "${if (it.role == "user") "Ты" else personaName}:\n${it.content}" }
-                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
+                val snapshot = messages.toList()
+                val assistantName = personaName
+                withContext(Dispatchers.IO) {
+                    val text = snapshot.joinToString("\n\n") { "${if (it.role == "user") "Ты" else assistantName}:\n${it.content}" }
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Не удалось создать файл экспорта.")
+                    output.bufferedWriter().use { it.write(text) }
+                }
                 status = "История чата экспортирована."
             } catch (e: Exception) { error = "Экспорт не удался: ${e.message}" }
         }
@@ -360,6 +366,7 @@ private fun LumiApp(sharedText: String? = null, sharedUris: List<Uri> = emptyLis
                                 Text("Твой интеллект. Твоё пространство.", fontSize = 21.sp)
                                 Spacer(Modifier.height(8.dp))
                                 Text(if (modelLoaded) "Модель готова к работе офлайн." else "Добавь GGUF-модель, чтобы начать.", color = Muted, fontSize = 13.sp)
+                                Text(status, color = Muted, fontSize = 11.sp)
                                 Spacer(Modifier.height(18.dp))
                                 OutlinedButton(onClick = { modelPicker.launch(arrayOf("*/*")) }) {
                                     Icon(Icons.Default.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Добавить модель")
@@ -443,10 +450,15 @@ private fun submitPrompt(
     scope.launch {
         try {
             val output = StringBuilder()
+            var tokensSinceSave = 0
             engine.sendUserPrompt(prompt, predictLength = 640).collect { token ->
                 output.append(token)
                 messages[answerIndex] = ChatMessage("assistant", output.toString())
-                persist()
+                tokensSinceSave++
+                if (tokensSinceSave >= 16) {
+                    persist()
+                    tokensSinceSave = 0
+                }
             }
         } catch (e: Exception) {
             setError(e.message ?: "Ошибка локальной генерации.")
