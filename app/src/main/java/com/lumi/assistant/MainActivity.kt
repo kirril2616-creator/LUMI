@@ -43,6 +43,8 @@ import com.arm.aichat.AiChat
 import com.arm.aichat.InferenceEngine
 import com.lumi.assistant.core.ChatMessage
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import java.io.File
@@ -102,7 +104,7 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 val mime = context.contentResolver.getType(sharedUri) ?: "application/octet-stream"
                 val dir = File(context.filesDir, "attachments").apply { mkdirs() }
                 val target = File(dir, UUID.randomUUID().toString() + "_" + name.replace(Regex("[^A-Za-z0-9._-]"), "_"))
-                context.contentResolver.openInputStream(sharedUri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                withContext(Dispatchers.IO) { context.contentResolver.openInputStream(sharedUri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } }
                 val extracted = if (mime.startsWith("text/") || name.endsWith(".md", true) || name.endsWith(".csv", true) || name.endsWith(".json", true)) target.inputStream().bufferedReader().use { it.readText().take(24000) } else ""
                 attachments.add(LumiAttachment(name, target.absolutePath, mime, extracted))
             } catch (_: Exception) { }
@@ -166,9 +168,8 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
                 val safeName = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
                 if (!safeName.endsWith(".gguf", ignoreCase = true)) throw IllegalArgumentException("Выбери файл с расширением .gguf.")
                 val target = File(modelDir, safeName)
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                } ?: throw IllegalStateException("Не удалось открыть выбранный файл.")
+                if (engine.state.value is InferenceEngine.State.ModelReady) engine.cleanUp()
+                withContext(Dispatchers.IO) { withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } } ?: throw IllegalStateException("Не удалось открыть выбранный файл.") }
                 status = "Запускаю встроенный движок…"
                 val ready = withTimeout(120_000) {
                     engine.state.first { it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error }
