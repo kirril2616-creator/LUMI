@@ -43,7 +43,7 @@ jobs:
           gradle-version: "8.13"
 
       - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon --stacktrace assembleDebug
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 2
 
