@@ -30,7 +30,7 @@ jobs:
       - name: Set up Android SDK, NDK and CMake
         uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-36 build-tools;36.0.0 cmake;3.31.6 ndk;29.0.13113456
+          packages: platform-tools platforms;android-36 build-tools;36.0.0 cmake;3.31.6 ndk;29.0.14206865
 
       - name: Validate and apply LUMI Android llama.cpp fixes
         run: |
