@@ -65,17 +65,19 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val sharedText = if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") intent.getStringExtra(Intent.EXTRA_TEXT) else null
-        val sharedUri = when (intent?.action) {
-            Intent.ACTION_SEND -> intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-            Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.firstOrNull()
-            else -> null
-        } ?: intent?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-        setContent { LumiApp(sharedText, sharedUri) }
+        val sharedUris = when (intent?.action) {
+            Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.toList().orEmpty()
+            else -> emptyList()
+        }.ifEmpty {
+            intent?.clipData?.let { clip -> (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri } }.orEmpty()
+        }
+        setContent { LumiApp(sharedText, sharedUris) }
     }
 }
 
 @Composable
-private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
+private fun LumiApp(sharedText: String? = null, sharedUris: List<Uri> = emptyList()) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("lumi_local", 0) }
     val engine = remember { AiChat.getInferenceEngine(context.applicationContext) }
@@ -101,21 +103,27 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
     var memoryFacts by remember { mutableStateOf(loadMemory(prefs)) }
     var memoryDraft by remember { mutableStateOf("") }
     val attachments = remember { mutableStateListOf<LumiAttachment>() }
-    LaunchedEffect(sharedUri) {
-        if (sharedUri != null) {
+    LaunchedEffect(sharedUris) {
+        for (sharedUri in sharedUris) {
             try {
-                val name = queryName(context, sharedUri) ?: "shared-file"
+                val name = withContext(Dispatchers.IO) { queryName(context, sharedUri) } ?: "shared-file"
                 val mime = context.contentResolver.getType(sharedUri) ?: "application/octet-stream"
                 val dir = File(context.filesDir, "attachments").apply { mkdirs() }
-                val target = File(dir, UUID.randomUUID().toString() + "_" + name.replace(Regex("[^A-Za-z0-9._-]"), "_"))
-                withContext(Dispatchers.IO) { context.contentResolver.openInputStream(sharedUri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } }
+                val target = File(dir, UUID.randomUUID().toString() + "_" + name.take(120).replace(Regex("[^A-Za-z0-9._-]"), "_"))
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(sharedUri)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    } ?: throw IllegalStateException("Не удалось открыть переданный файл.")
+                }
                 val extracted = withContext(Dispatchers.IO) {
                     if (mime.startsWith("text/") || name.endsWith(".md", true) || name.endsWith(".csv", true) || name.endsWith(".json", true)) {
-                        target.inputStream().bufferedReader().use { it.readText().take(24000) }
+                        readTextLimited(target, 24000)
                     } else ""
                 }
                 attachments.add(LumiAttachment(name, target.absolutePath, mime, extracted))
-            } catch (_: Exception) { }
+            } catch (e: Exception) {
+                error = "Не удалось принять вложение: ${e.message}"
+            }
         }
     }
     LaunchedEffect(Unit) {
@@ -182,8 +190,8 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
             status = "Копирую GGUF-модель в память LUMI…"
             try {
                 val modelDir = File(context.filesDir, "models").apply { mkdirs() }
-                val name = queryName(context, uri) ?: "model.gguf"
-                val safeName = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val name = withContext(Dispatchers.IO) { queryName(context, uri) } ?: "model.gguf"
+                val safeName = name.substringAfterLast('/').take(120).replace(Regex("[^A-Za-z0-9._-]"), "_")
                 if (!safeName.endsWith(".gguf", ignoreCase = true)) throw IllegalArgumentException("Выбери файл с расширением .gguf.")
                 val target = File(modelDir, safeName)
                 if (engine.state.value is InferenceEngine.State.ModelReady || engine.state.value is InferenceEngine.State.Error) withContext(Dispatchers.IO) { engine.cleanUp() }
@@ -217,14 +225,14 @@ private fun LumiApp(sharedText: String? = null, sharedUri: Uri? = null) {
     val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             try {
-                val name = queryName(context, uri) ?: "Вложение"
+                val name = withContext(Dispatchers.IO) { queryName(context, uri) } ?: "Вложение"
                 val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
                 val dir = File(context.filesDir, "attachments").apply { mkdirs() }
-                val target = File(dir, "${UUID.randomUUID()}_${name.replace(Regex("[^A-Za-z0-9._-]"), "_")}")
+                val target = File(dir, "${UUID.randomUUID()}_${name.take(120).replace(Regex("[^A-Za-z0-9._-]"), "_")}")
                 withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } }
                 val extracted = withContext(Dispatchers.IO) {
                     if (mime.startsWith("text/") || name.endsWith(".md", true) || name.endsWith(".csv", true) || name.endsWith(".json", true)) {
-                        target.inputStream().bufferedReader().use { it.readText().take(24000) }
+                        readTextLimited(target, 24000)
                     } else ""
                 }
                 attachments.add(LumiAttachment(name, target.absolutePath, mime, extracted))
@@ -559,6 +567,19 @@ private fun SettingField(label: String, value: String, onChange: (String) -> Uni
         BasicTextField(value = value, onValueChange = onChange, singleLine = singleLine,
             modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(12.dp),
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = White))
+    }
+}
+
+private fun readTextLimited(file: File, maxChars: Int): String {
+    return file.bufferedReader().use { reader ->
+        val result = StringBuilder(minOf(maxChars, 4096))
+        val buffer = CharArray(4096)
+        while (result.length < maxChars) {
+            val count = reader.read(buffer, 0, minOf(buffer.size, maxChars - result.length))
+            if (count <= 0) break
+            result.append(buffer, 0, count)
+        }
+        result.toString()
     }
 }
 
