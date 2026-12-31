@@ -1,8 +1,6 @@
 package com.lumi.assistant
 
 import android.content.Intent
-import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -52,8 +50,6 @@ import com.arm.aichat.AiChat
 import com.arm.aichat.InferenceEngine
 import com.lumi.assistant.core.ChatMessage
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withTimeout
