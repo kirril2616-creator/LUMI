@@ -12,8 +12,8 @@ android {
         applicationId = "com.lumi.assistant"
         minSdk = 33
         targetSdk = 36
-        versionCode = (project.findProperty("lumiVersionCode") as String?)?.toInt() ?: 3
-        versionName = project.findProperty("lumiVersionName") as String? ?: "0.3.0"
+        versionCode = (project.findProperty("lumiVersionCode") as String?)?.substringAfterLast(":")?.trim()?.toInt() ?: 3
+        versionName = (project.findProperty("lumiVersionName") as String?)?.substringAfterLast(":")?.trim() ?: "0.3.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
