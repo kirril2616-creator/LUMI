@@ -273,12 +273,11 @@ private fun LumiApp(sharedText: String? = null, sharedUris: List<Uri> = emptyLis
         }
     }
 
-    UpdatePrompt()
-
     MaterialTheme(colorScheme = darkColorScheme(
         background = Night, surface = Panel, primary = White, onPrimary = Night,
         onBackground = White, onSurface = White, secondary = Muted
     )) {
+        UpdatePrompt()
         Surface(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), color = Night, contentColor = White) {
             when {
                 showSettings -> SettingsScreen(
