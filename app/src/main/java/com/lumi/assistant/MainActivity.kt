@@ -1,6 +1,15 @@
 package com.lumi.assistant
 
 import android.content.Intent
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Environment
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -263,6 +272,8 @@ private fun LumiApp(sharedText: String? = null, sharedUris: List<Uri> = emptyLis
             } catch (e: Exception) { error = "Экспорт не удался: ${e.message}" }
         }
     }
+
+    UpdatePrompt()
 
     MaterialTheme(colorScheme = darkColorScheme(
         background = Night, surface = Panel, primary = White, onPrimary = Night,
@@ -643,4 +654,110 @@ private fun saveMemory(prefs: android.content.SharedPreferences, facts: List<Str
     val array = JSONArray()
     facts.distinct().take(100).forEach { array.put(it) }
     prefs.edit().putString("memory", array.toString()).apply()
+}
+
+
+@Composable
+private fun UpdatePrompt() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var updateUrl by remember { mutableStateOf<String?>(null) }
+    var updateVersion by remember { mutableStateOf("") }
+    var checking by remember { mutableStateOf(true) }
+    var downloading by remember { mutableStateOf(false) }
+    var updateError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        try {
+            val release = withContext(Dispatchers.IO) {
+                val connection = (URL("https://api.github.com/repos/kirril2616-creator/LUMI/releases/latest").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "LUMI-Android")
+                }
+                try {
+                    if (connection.responseCode !in 200..299) throw IllegalStateException("GitHub вернул HTTP ${connection.responseCode}")
+                    JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                } finally { connection.disconnect() }
+            }
+            val latest = release.optString("tag_name").removePrefix("v")
+            val current = BuildConfig.VERSION_NAME
+            fun versionParts(value: String) = value.split(".").map { it.toIntOrNull() ?: 0 }
+            val newer = versionParts(latest).zip(versionParts(current)).firstOrNull { it.first != it.second }?.let { it.first > it.second }
+                ?: (versionParts(latest).size > versionParts(current).size)
+            if (latest.isNotBlank() && newer) {
+                val assets = release.optJSONArray("assets")
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        if (asset.optString("name").endsWith(".apk", true)) {
+                            updateVersion = latest
+                            updateUrl = asset.optString("browser_download_url")
+                            break
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Update checks are optional; offline use must remain uninterrupted.
+        } finally { checking = false }
+    }
+
+    if (updateUrl != null) {
+        AlertDialog(
+            onDismissRequest = { if (!downloading) updateUrl = null },
+            title = { Text("Доступно обновление LUMI") },
+            text = {
+                Column {
+                    Text("Новая версия: $updateVersion")
+                    if (downloading) Text("Загружаю APK…")
+                    updateError?.let { Text(it, color = Color(0xFFFF8585)) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !downloading, onClick = {
+                    scope.launch {
+                        downloading = true
+                        updateError = null
+                        try {
+                            if (android.os.Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
+                                context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.packageName)))
+                                updateError = "Разреши установку для LUMI, затем снова открой приложение."
+                                downloading = false
+                                return@launch
+                            }
+                            val apk = withContext(Dispatchers.IO) {
+                                val directory = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                                    ?: throw IllegalStateException("Папка загрузок недоступна.")
+                                if (!directory.exists()) directory.mkdirs()
+                                val file = File(directory, "lumi-update.apk")
+                                val connection = (URL(updateUrl!!).openConnection() as HttpURLConnection).apply {
+                                    connectTimeout = 15000
+                                    readTimeout = 60000
+                                    instanceFollowRedirects = true
+                                }
+                                try {
+                                    if (connection.responseCode !in 200..299) throw IllegalStateException("Не удалось скачать APK: HTTP ${connection.responseCode}")
+                                    connection.inputStream.use { input -> file.outputStream().use { output -> input.copyTo(output) } }
+                                } finally { connection.disconnect() }
+                                if (!file.isFile || file.length() < 1_000_000L) throw IllegalStateException("Скачанный APK выглядит неполным.")
+                                file
+                            }
+                            val apkUri = FileProvider.getUriForFile(context, context.packageName + ".updates", apk)
+                            val install = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(install)
+                            updateUrl = null
+                        } catch (e: Exception) {
+                            updateError = e.message ?: "Не удалось установить обновление."
+                        } finally { downloading = false }
+                    }
+                }) { Text(if (downloading) "Загрузка…" else "Обновить") }
+            },
+            dismissButton = { TextButton(enabled = !downloading, onClick = { updateUrl = null }) { Text("Позже") } }
+        )
+    }
 }
